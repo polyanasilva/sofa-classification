@@ -1,0 +1,1266 @@
+---
+title: "Avaliação Final: Classificação Supervisionada e PCA com o Banco SOFA"
+subtitle: "Bioinformática / Aprendizado de Máquina"
+author: "Polyana Silva"
+date: "2026-12-01"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    theme: readable
+    highlight: tango
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.align = "center")
+```
+
+# Introdução
+
+## Contexto clínico
+
+Pacientes críticos, como os internados em unidades de terapia intensiva (UTI) por sepse, trauma ou grandes cirurgias, podem desenvolver disfunção orgânica, ou seja, um ou mais órgãos deixam de funcionar adequadamente. Essa disfunção pode atingir vários sistemas ao mesmo tempo e mudar rapidamente, por isso a equipe precisa acompanhar o paciente de forma contínua e objetiva.
+
+O desafio é que cada órgão é avaliado por exames diferentes, com unidades e escalas próprias. Olhar cada resultado isoladamente dificulta responder perguntas como "o quanto este paciente está grave?" e "quais órgãos estão comprometidos?"
+
+## O escore SOFA
+
+O **SOFA** (*Sequential Organ Failure Assessment*) foi criado para responder a essa pergunta (Vincent et al., 1996). Ele transforma os parâmetros de seis sistemas em uma pontuação de 0 (função normal) a 4 (disfunção grave) para cada sistema. A soma vai de 0 a 24 pontos, e quanto maior o valor, maior a disfunção orgânica.
+
+| Sistema | Parâmetro | 0 | 1 | 2 | 3 | 4 |
+|:---|:---|:--:|:--:|:--:|:--:|:--:|
+| Respiratório | PaO2/FiO2 (mmHg) | ≥ 400 | \< 400 | \< 300 | \< 200 com suporte ventilatório | \< 100 com suporte ventilatório |
+| Coagulação | Plaquetas (×10³/µL) | ≥ 150 | \< 150 | \< 100 | \< 50 | \< 20 |
+| Hepático | Bilirrubina (mg/dL) | \< 1,2 | 1,2–1,9 | 2,0–5,9 | 6,0–11,9 | \> 12,0 |
+| Cardiovascular | PAM (mmHg) e fármacos (µg/kg/min) | PAM ≥ 70 | PAM \< 70 | Dopamina ≤ 5 ou dobutamina em qualquer dose | Dopamina \> 5, adrenalina ≤ 0,1 ou noradrenalina ≤ 0,1 | Dopamina \> 15, adrenalina \> 0,1 ou noradrenalina \> 0,1 |
+| Neurológico | Escala de Glasgow | 15 | 13–14 | 10–12 | 6–9 | \< 6 |
+| Renal | Creatinina (mg/dL) ou diurese (mL/24h) | \< 1,2 | 1,2–1,9 | 2,0–3,4 | 3,5–4,9 ou diurese \< 500 | \> 5,0 ou diurese \< 200 |
+
+## Contextualização da avaliação
+
+Nesta avaliação, os parâmetros clínicos do SOFA são usados para classificar a gravidade do paciente com quatro algoritmos de aprendizado supervisionado: CART, SVM, Random Forest e XGBoost. A análise é feita em dois experimentos:
+
+-   Experimento I – Dados originais: os quatro classificadores serão treinados com as variáveis preditoras originais, após o pré-processamento.
+-   Experimento II – Dados com PCA: os mesmos classificadores serão treinados com os componentes principais selecionados a partir dos dados de treinamento.
+
+Ao final, será investigado o efeito da redução de dimensionalidade por PCA sobre o desempenho dos algoritmos de classificação.
+
+# Objetivos
+
+-   Realizar análise exploratória e pré-processamento de um conjunto de dados.
+
+-   Identificar a variável resposta e as variáveis preditoras.
+
+-   Aplicar quatro algoritmos de classificação supervisionada.
+
+-   Compreender e aplicar PCA para reduzir a dimensionalidade.
+
+-   Avaliar os modelos por métricas adequadas de classificação.
+
+-   Comparar os resultados obtidos com dados originais e com componentes principais.
+
+-   Interpretar as vantagens e limitações da redução de dimensionalidade.
+
+# Dicionário de dados
+
+| Coluna | Sistema | Descrição | Unidade | Tipo |
+|:---|:---|:---|:---|:---|
+| ID |  | Código de identificação do paciente |  | Texto |
+| Classificacao |  | Categoria de gravidade: Controlada, Grave ou Muito grave |  | Texto |
+| PaO2_FiO2 | Respiratório | Relação entre a pressão arterial de oxigênio e a fração inspirada de oxigênio; valores baixos indicam pior oxigenação | mmHg | Numérico |
+| Plaquetas | Coagulação | Contagem de plaquetas no sangue; valores baixos indicam maior dificuldade de coagulação | ×10³/µL | Numérico |
+| Bilirrubina | Hepático | Bilirrubina no sangue; valores altos indicam pior função do fígado | mg/dL | Numérico |
+| PAM | Cardiovascular | Pressão arterial média; valores baixos indicam hipotensão | mmHg | Numérico |
+| Noradrenalina | Cardiovascular | Dose do vasopressor noradrenalina; 0 indica que o paciente não recebe o fármaco | µg/kg/min | Numérico |
+| Adrenalina | Cardiovascular | Dose do vasopressor adrenalina; 0 indica que o paciente não recebe o fármaco | µg/kg/min | Numérico |
+| Dopamina | Cardiovascular | Dose do vasopressor dopamina; 0 indica que o paciente não recebe o fármaco | µg/kg/min | Numérico |
+| Dobutamina | Cardiovascular | Dose do inotrópico dobutamina; 0 indica que o paciente não recebe o fármaco | µg/kg/min | Numérico |
+| Glasgow | Neurológico | Escala de Glasgow |  | Inteiro |
+| Creatinina | Renal | Creatinina no sangue; valores altos indicam pior função dos rins | mg/dL | Numérico |
+| Diurese | Renal | Volume de urina produzido em 24 horas; valores baixos indicam pior função dos rins | mL/24h | Numérico |
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+library(ggpubr)
+library(FactoMineR)
+library(factoextra)
+library(corrplot)
+library(knitr)
+
+colors_sofa <- c("#AC498C", "#5C96C6", "#282250", "#4AC4DE", "#E8A5C8", "#F4EEF8")
+```
+
+# Parte I - Análise Exploratória e Pré-processamento
+
+## 1. Conhecendo o banco de dados
+
+```{r}
+# Carregamento dos dados
+df <- read.csv("data/SOFA_db.csv")
+head(df)
+```
+
+```{r}
+# Visualização da estrutura do dataset
+glimpse(df)
+```
+
+```{r}
+# Distribuição da variável resposta (Classificacao)
+table(df$Classificacao)
+```
+
+```{r}
+# Análise de valores ausentes
+missing <- data.frame(
+  Ausentes = colSums(is.na(df))
+)
+missing
+```
+
+```{r}
+# Estatística descritiva das variáveis numéricas
+dados_longos <- df %>%
+  pivot_longer(
+    cols = -c(ID, Classificacao),
+    names_to = "variavel",
+    values_to = "valor"
+  )
+
+descritiva_total <- dados_longos %>%
+  group_by(variavel) %>%
+  summarize(
+    media   = mean(valor),
+    dp      = sd(valor),
+    mediana = median(valor),
+    iqr     = IQR(valor),
+    minimo  = min(valor),
+    maximo  = max(valor)
+  )
+
+descritiva_total
+```
+
+```{r}
+# Medianas por classificação
+dados_longos %>%
+  group_by(Classificacao, variavel) %>%
+  summarize(mediana = median(valor), .groups = "drop") %>%
+  pivot_wider(names_from = Classificacao, values_from = mediana) 
+```
+
+### Visualização da distribuição das principais variáveis
+
+Adrenalina e Dopamina possuem todos os valores nulos, por isso deixarei de fora da visualização
+
+```{r, fig.width=11, fig.height=8}
+# 1. boxplot
+vars_principais <- c("Bilirrubina", "Creatinina", "Diurese", "Dobutamina", "Glasgow", "Noradrenalina", "PAM", "PaO2_FiO2")
+
+dados_longos %>%
+  filter(variavel %in% vars_principais) %>%
+  ggboxplot(
+    x = "Classificacao",
+    y = "valor",
+    color = "Classificacao",
+    palette = colors_sofa,
+    add = "jitter",
+    add.params = list(size = 0.6),
+    facet.by = "variavel",
+    scales = "free_y",
+    title = "Distribuição das variáveis clínicas por classificação",
+    xlab = "",
+    ylab = "Valor"
+  ) +
+  rremove("legend.title")
+```
+
+```{r, fig.width=11, fig.height=8}
+# 2. Densidade
+dados_longos %>%
+  filter(variavel %in% vars_principais) %>%
+  mutate(variavel = factor(variavel, levels = vars_principais)) %>%
+  ggdensity(
+    x = "valor",
+    color = "Classificacao",
+    fill = "Classificacao",
+    palette = colors_sofa[1:3],
+    alpha = 0.3,
+    facet.by = "variavel",
+    scales = "free",
+    title = "Curvas de densidade por classificação",
+    xlab = "Valor",
+    ylab = "Densidade"
+  )
+```
+
+```{r, fig.width=7, fig.height=7}
+# Correlação entre as variáveis numéricas (sem as colunas constantes)
+matriz_cor <- df %>%
+  select(all_of(vars_principais)) %>%
+  cor()
+
+corrplot(matriz_cor,
+         method = "color",
+         type = "full",
+         addCoef.col = "black",
+         number.cex = 0.7,
+         tl.col = "black",
+         tl.srt = 45)
+```
+
+**Interpretação:**
+
+-   O dataset possui 500 amostras e 13 variáveis, sendo duas categóricas (ID e Classificacao) e 11 numéricas.
+
+-   A variável alvo é "Classificacao", que possui 3 classes (Controlada: 250, Grave: 237, Muito grave: 13). Podemos notar que as classes são desbalanceadas, tem pouquíssimas amostras classificadas como "Muito grave".
+
+-   O dataset não contém valores ausentes em nenhuma coluna.
+
+-   As variáveis Adrenalina e Dopamina possuem apenas valores nulos, ou seja, não oferecem informação para o modelo e devem ser removidas.
+
+-   Existem diferenças importantes entre as classes: PaO2_FiO2, Plaquetas, PAM, Glasgow e Diurese diminuem de "Controlada" para "Muito grave", enquanto Bilirrubina e Creatinina aumentam. Isso indica que as variáveis clínicas carregam bastante informação sobre a classe, então é esperado que os modelos tenham bom desempenho.
+
+-   Algumas características podem influenciar o desempenho dos modelos:
+
+    -   Escalas diferentes: Diurese chega a 2000 mL/24h enquanto Noradrenalina não passa de 0,35 µg/kg/min. Alguns modelos, como o SVM, precisam de padronização.
+    -   Assimetria e valores extremos: Bilirrubina e Creatinina têm cauda longa à direita, e Noradrenalina e Dobutamina são zero na maioria dos pacientes.
+    -   Correlação entre variáveis: a matriz de correlação mostra variáveis correlacionadas (por exemplo, Creatinina e Diurese), ou seja, há redundância entre variáveis.
+    -   Desbalanceamento: a classe "Muito grave" tem só 13 pacientes, o que dificulta aprender essa classe isoladamente.
+
+-   Uma observação sobre a qualidade do dado: no dataset, Glasgow vai de 1 a 15, mas a escala SOFA original vai de 3 a 15. Os valores 1 e 2 foram mantidos, mas fica de observação.
+
+## 2. Pré-processamento
+
+### Problema da classe minoritária
+
+A classe "Muito grave" tem apenas 13 pacientes, no conjunto de teste (20%) restariam apenas 3 pacientes, o que tornaria qualquer métrica dessa classe instável. Nesse caso tem duas possibilidades para contornar o problema:
+
+-   remover todas as amostras classificadas como "Muito grave"
+
+-   juntar "Grave"e "Muito grave" em uma única classe "Grave"
+
+Juntar as duas classes manteria todos os pacientes, mas misturaria no grupo "Grave" pacientes com níveis de gravidade diferentes. Por isso, optei por **remover os 13 pacientes "Muito grave"**, seguindo a abordagem usada na aula de classificação. O problema passa a ser uma classificação binária entre "Controlada" e "Grave".
+
+Ao fazer o PCA na aula anterior, vimos que as classes Grave e Muito grave são parecidas entre si e distantes da classe Controlada, então a exclusão não muda a natureza do problema: o modelo continua tendo que separar pacientes controlados de pacientes com disfunção orgânica importante. A limitação é que os modelos não são treinados com os casos mais extremos.
+
+Mesmo com a exclusão, as classes ficam praticamente balanceadas (250 controlados e 237 graves), o que permite usar a acurácia junto com as outras métricas. A classe "Grave" foi colocada como primeiro nível do fator para ser a **classe positiva** das métricas (sensibilidade, precisão e F1).
+
+```{r}
+# 1 opcao
+df <- df[df$Classificacao %in% c("Controlada", "Grave"), ]
+
+df <- df %>% 
+  mutate(
+    Classificacao = factor(
+      Classificacao,
+      levels = c("Grave", "Controlada")  # Grave primeiro: classe positiva das métricas
+    )
+  ) %>% 
+  select(-any_of("ID"))
+
+# 2 opcao
+# df <- df %>%
+#  mutate(Desfecho = factor(
+#    if_else(Classificacao == "Controlada", "Controlada", "Grave"),
+#    levels = c("Grave", "Controlada")
+#  ))
+
+#table(df$Classificacao, df$Desfecho)
+#table(df$Desfecho)
+```
+
+### Separação em treinamento e teste
+
+Todas as etapas de pré-processamento que estimam parâmetros (ex: imputação e padronização) devem ser ajustadas somente no conjunto de treinamento. Os parâmetros estimados devem ser aplicados ao conjunto de teste, evitando vazamento de informações (data leakage).
+
+```{r}
+set.seed(2026)
+split_dados <- initial_split(df, prop=0.8, strata=Classificacao)
+treino <- training(split_dados)
+teste <- testing(split_dados)
+
+table(treino$Classificacao)
+table(teste$Classificacao)
+
+# Receita de pre-processamento
+receita_base <- recipe(Classificacao ~., data = treino) %>% 
+  step_zv(all_predictors()) %>% 
+  step_normalize(all_numeric_predictors())
+```
+
+As variáveis preditoras são as 9 variáveis clínicas restantes, todas numéricas. Dessa forma, não há variáveis categóricas para codificar.
+
+```{r}
+table(treino$Classificacao)
+table(teste$Classificacao)
+```
+
+```{r}
+# Validação cruzada estratificada (5 folds), feita somente no treino
+set.seed(2026)
+folds <- vfold_cv(treino, v = 5, strata = Classificacao)
+folds
+```
+
+```{r}
+# Receita de pré-processamento
+receita_base <- recipe(Classificacao ~ ., data = treino) %>%
+  step_zv(all_predictors()) %>%  # remove variáveis constantes
+  step_normalize(all_numeric_predictors()) # padronização
+
+receita_base
+```
+
+A receita é estimada apenas no conjunto de treinamento. A média e o desvio padrão usados na padronização são calculados com os pacientes de treino e depois aplicados ao teste. Dentro da validação cruzada, a receita também é reajustada em cada fold, usando só os dados de análise daquele fold. Isso evita o vazamento de informação (data leakage).
+
+```{r}
+# Parâmetros estimados no treino (média e desvio padrão de cada variável)
+receita_preparada <- prep(receita_base, training = treino)
+
+tidy(receita_preparada, number = 2) %>%
+  pivot_wider(names_from = statistic, values_from = value) %>%
+  select(-id) %>%
+  kable(digits = 3)
+```
+
+```{r}
+# Conferência: o treino padronizado tem média 0; o teste, não exatamente,
+# porque recebeu os parâmetros do treino
+treino_padronizado <- bake(receita_preparada, new_data = NULL)
+teste_padronizado  <- bake(receita_preparada, new_data = teste)
+
+bind_rows(
+  Treino = treino_padronizado %>% summarize(across(where(is.numeric), mean)),
+  Teste  = teste_padronizado %>% summarize(across(where(is.numeric), mean)),
+  .id = "Conjunto"
+) %>%
+  kable(digits = 3)
+```
+
+**Interpretação:** o treino ficou com 389 pacientes (189 graves e 200 controlados) e o teste com 98 (48 e 50), mantendo a proporção das classes. O banco não tem valores ausentes, então não foi necessária imputação. As médias do teste padronizado não são exatamente zero, o que confirma que o teste foi transformado com os parâmetros do treino, e não com os dele próprio.
+
+# Parte II - Classificação com os dados originais
+
+## 3. Construção dos classificadores
+
+### Estratégia de ajuste
+
+Os hiperparâmetros de todos os modelos foram escolhidos por **validação cruzada estratificada com 5 folds** no conjunto de treinamento. Para cada modelo, foram testadas 15 combinações de hiperparâmetros (grade do tipo *Latin hypercube*, que espalha os pontos pelo espaço de busca), e a melhor combinação foi a de maior **AUC-ROC** médio nos folds. A AUC foi escolhida porque avalia a capacidade do modelo de separar as classes sem depender de um ponto de corte. O conjunto de teste só é usado na avaliação final.
+
+```{r}
+# Métricas usadas na validação cruzada e no teste
+metricas <- metric_set(roc_auc, accuracy, sens, spec, precision, f_meas)
+```
+
+### Especificação dos modelos
+
+```{r}
+# A. CART: dois critérios de divisão (Gini e entropia/informação)
+spec_cart_gini <- decision_tree(
+  cost_complexity = tune(),   # penalidade de poda
+  tree_depth = tune(),        # profundidade máxima
+  min_n = tune()              # mínimo de pacientes para dividir um nó
+) %>%
+  set_engine("rpart", parms = list(split = "gini")) %>%
+  set_mode("classification")
+
+spec_cart_info <- decision_tree(
+  cost_complexity = tune(),
+  tree_depth = tune(),
+  min_n = tune()
+) %>%
+  set_engine("rpart", parms = list(split = "information")) %>%
+  set_mode("classification")
+
+# B. SVM: kernel linear e kernel radial (RBF)
+spec_svm_linear <- svm_linear(
+  cost = tune()               # regularização (C)
+) %>%
+  set_engine("kernlab") %>%
+  set_mode("classification")
+
+spec_svm_rbf <- svm_rbf(
+  cost = tune(),              # regularização (C)
+  rbf_sigma = tune()          # gamma do kernel radial
+) %>%
+  set_engine("kernlab") %>%
+  set_mode("classification")
+
+# C. Random Forest
+spec_rf <- rand_forest(
+  trees = tune(),             # número de árvores
+  mtry = tune(),              # variáveis sorteadas em cada divisão
+  min_n = tune()
+) %>%
+  set_engine("ranger", importance = "impurity") %>%
+  set_mode("classification")
+
+# D. XGBoost
+spec_xgb <- boost_tree(
+  trees = tune(),             # número de árvores
+  learn_rate = tune(),        # taxa de aprendizado
+  tree_depth = tune(),        # profundidade máxima
+  loss_reduction = tune()     # regularização (gamma): ganho mínimo para dividir
+) %>%
+  set_engine("xgboost") %>%
+  set_mode("classification")
+```
+
+**Justificativa dos parâmetros investigados:**
+
+| Modelo | Hiperparâmetro | Faixa testada | Por que investigar |
+|:---|:---|:---|:---|
+| CART | `cost_complexity` | 10⁻¹⁰ a 10⁻¹ | Controla a poda: valores altos geram árvores menores e evitam overfitting |
+| CART | `tree_depth` | 1 a 10 | Profundidade máxima da árvore |
+| CART | `min_n` | 2 a 40 | Número mínimo de pacientes para dividir um nó; controla o número de folhas |
+| CART | critério de divisão | Gini e informação | Duas medidas de impureza usadas para escolher as divisões |
+| SVM | `cost` (C) | 2⁻⁵ a 2⁵ | Regularização: C alto penaliza mais os erros no treino e pode causar overfitting |
+| SVM | `rbf_sigma` (gamma) | 10⁻⁴ a 1 | Alcance do kernel radial: valores altos geram fronteiras muito irregulares |
+| SVM | kernel | linear e radial | Verifica se uma fronteira linear já é suficiente |
+| Random Forest | `trees` | 100 a 1000 | Número de árvores; mais árvores estabilizam o erro |
+| Random Forest | `mtry` | 1 a 9 | Variáveis sorteadas em cada divisão; controla a diversidade entre as árvores |
+| Random Forest | `min_n` | 2 a 40 | Tamanho mínimo dos nós |
+| XGBoost | `trees` | 50 a 1000 | Número de rodadas de boosting |
+| XGBoost | `learn_rate` | 0,001 a 0,3 | Taxa de aprendizado: valores baixos exigem mais árvores, mas generalizam melhor |
+| XGBoost | `tree_depth` | 1 a 8 | Profundidade de cada árvore |
+| XGBoost | `loss_reduction` | 10⁻¹⁰ a 10\^1,5 | Regularização (gamma): ganho mínimo exigido para fazer uma divisão |
+
+No XGBoost, a regularização L2 dos pesos (`lambda`) ficou no valor padrão de 1.
+
+```{r}
+# Faixas de busca de cada modelo
+param_cart <- extract_parameter_set_dials(spec_cart_gini) %>%
+  update(tree_depth = tree_depth(c(1, 10)))
+
+param_svm_linear <- extract_parameter_set_dials(spec_svm_linear) %>%
+  update(cost = cost(c(-5, 5)))
+
+param_svm_rbf <- extract_parameter_set_dials(spec_svm_rbf) %>%
+  update(cost = cost(c(-5, 5)), rbf_sigma = rbf_sigma(c(-4, 0)))
+
+param_rf <- extract_parameter_set_dials(spec_rf) %>%
+  update(trees = trees(c(100, 1000)), mtry = mtry(c(1, 9)))
+
+param_xgb <- extract_parameter_set_dials(spec_xgb) %>%
+  update(trees = trees(c(50, 1000)),
+         tree_depth = tree_depth(c(1, 8)),
+         learn_rate = learn_rate(c(-3, -0.5)))
+```
+
+### Execução do benchmark (Workflow Set e Tuning)
+
+Utilizamos `workflow_set` para treinar e otimizar os hiperparâmetros de todos os modelos nas mesmas partições de validação cruzada.
+
+```{r}
+# Criar conjunto de workflows
+wf_orig <- workflow_set(
+  preproc = list(orig = receita_base),
+  models = list(
+    CART_gini  = spec_cart_gini,
+    CART_info  = spec_cart_info,
+    SVM_linear = spec_svm_linear,
+    SVM_rbf    = spec_svm_rbf,
+    RF         = spec_rf,
+    XGB        = spec_xgb
+  )
+) %>%
+  option_add(param_info = param_cart,       id = "orig_CART_gini") %>%
+  option_add(param_info = param_cart,       id = "orig_CART_info") %>%
+  option_add(param_info = param_svm_linear, id = "orig_SVM_linear") %>%
+  option_add(param_info = param_svm_rbf,    id = "orig_SVM_rbf") %>%
+  option_add(param_info = param_rf,         id = "orig_RF") %>%
+  option_add(param_info = param_xgb,        id = "orig_XGB")
+
+# Busca em grade na validação cruzada
+tempo_tuning_orig <- system.time({
+  resultados_orig <- wf_orig %>%
+    workflow_map(
+      fn = "tune_grid",
+      resamples = folds,
+      grid = 15,
+      metrics = metricas,
+      seed = 2026,
+      verbose = FALSE
+    )
+})
+
+tempo_tuning_orig["elapsed"]
+```
+
+```{r}
+# Funções auxiliares usadas nas Partes II e III
+
+# Resumo da validação cruzada: melhor combinação de cada workflow
+resumo_cv <- function(resultados) {
+  rank_results(resultados, rank_metric = "roc_auc", select_best = TRUE) %>%
+    filter(.metric %in% c("roc_auc", "accuracy", "sens", "spec")) %>%
+    select(wflow_id, .metric, mean) %>%
+    pivot_wider(names_from = .metric, values_from = mean) %>%
+    arrange(desc(roc_auc))
+}
+
+# Escolhe, entre variantes de um mesmo algoritmo, a de maior AUC na validação cruzada
+escolher_variante <- function(resultados, ids) {
+  resumo_cv(resultados) %>%
+    filter(wflow_id %in% ids) %>%
+    slice_max(roc_auc, n = 1, with_ties = FALSE) %>%
+    pull(wflow_id)
+}
+
+# Melhores hiperparâmetros de um workflow
+melhores_parametros <- function(resultados, id) {
+  extract_workflow_set_result(resultados, id) %>%
+    select_best(metric = "roc_auc")
+}
+
+# Finaliza o workflow com os melhores hiperparâmetros, treina no treino completo
+# e avalia uma única vez no teste
+finalizar <- function(resultados, id) {
+  wf_final <- extract_workflow(resultados, id) %>%
+    finalize_workflow(melhores_parametros(resultados, id))
+  set.seed(2026)
+  last_fit(wf_final, split = split_dados, metrics = metricas)
+}
+
+# Gráfico de importância das variáveis
+grafico_importancia <- function(importancia, titulo, cor = colors_sofa[1]) {
+  tibble(variavel = names(importancia), importancia = as.numeric(importancia)) %>%
+    ggbarplot(
+      x = "variavel",
+      y = "importancia",
+      fill = cor,
+      color = cor,
+      sort.val = "asc",
+      orientation = "horiz",
+      title = titulo,
+      xlab = "",
+      ylab = "Importância"
+    )
+}
+
+# Métricas no conjunto de teste
+metricas_teste <- function(ajuste, algoritmo, cenario) {
+  collect_metrics(ajuste) %>%
+    select(.metric, .estimate) %>%
+    pivot_wider(names_from = .metric, values_from = .estimate) %>%
+    mutate(Algoritmo = algoritmo, Cenario = cenario, .before = 1)
+}
+```
+
+```{r}
+# Desempenho na validação cruzada (melhor combinação de cada workflow)
+resumo_cv(resultados_orig) %>% kable(digits = 3)
+```
+
+### A. CART - árvore de decisão
+
+```{r, fig.width=10, fig.height=4}
+autoplot(resultados_orig, id = "orig_CART_gini", metric = "roc_auc") +
+  labs(title = "CART (Gini): AUC na validação cruzada por hiperparâmetro") +
+  theme_classic()
+```
+
+```{r}
+# Melhores hiperparâmetros com cada critério de divisão
+bind_rows(
+  Gini = melhores_parametros(resultados_orig, "orig_CART_gini"),
+  Informacao = melhores_parametros(resultados_orig, "orig_CART_info"),
+  .id = "Criterio"
+) %>%
+  select(-.config)
+
+id_cart_orig <- escolher_variante(resultados_orig, c("orig_CART_gini", "orig_CART_info"))
+id_cart_orig
+```
+
+```{r}
+ajuste_cart_orig <- finalizar(resultados_orig, id_cart_orig)
+arvore_orig <- extract_fit_engine(ajuste_cart_orig)
+
+# Número de folhas e profundidade da árvore final
+nos <- as.numeric(rownames(arvore_orig$frame))
+c(folhas = sum(arvore_orig$frame$var == "<leaf>"),
+  profundidade = max(floor(log2(nos))))
+```
+
+```{r, fig.width=10, fig.height=6}
+# Árvore final
+plot(arvore_orig, uniform = TRUE, margin = 0.08,
+     main = "Árvore de decisão final (dados originais)")
+text(arvore_orig, use.n = TRUE, cex = 0.75)
+```
+
+```{r, fig.width=7, fig.height=4}
+grafico_importancia(arvore_orig$variable.importance,
+                    "Importância das variáveis - CART")
+```
+
+```{r}
+metricas_teste(ajuste_cart_orig, "CART", "Original") %>% kable(digits = 3)
+```
+
+### B. Support Vector Machine (SVM)
+
+```{r}
+# Comparação dos kernels linear e radial na validação cruzada
+resumo_cv(resultados_orig) %>%
+  filter(wflow_id %in% c("orig_SVM_linear", "orig_SVM_rbf")) %>%
+  kable(digits = 3)
+
+melhores_parametros(resultados_orig, "orig_SVM_linear")
+melhores_parametros(resultados_orig, "orig_SVM_rbf")
+```
+
+```{r, fig.width=9, fig.height=4}
+autoplot(resultados_orig, id = "orig_SVM_rbf", metric = "roc_auc") +
+  labs(title = "SVM radial: AUC na validação cruzada por C e gamma") +
+  theme_classic()
+```
+
+```{r}
+id_svm_orig <- escolher_variante(resultados_orig, c("orig_SVM_linear", "orig_SVM_rbf"))
+id_svm_orig
+
+ajuste_svm_orig <- finalizar(resultados_orig, id_svm_orig)
+metricas_teste(ajuste_svm_orig, "SVM", "Original") %>% kable(digits = 3)
+```
+
+### C. Random Forest
+
+```{r, fig.width=10, fig.height=4}
+autoplot(resultados_orig, id = "orig_RF", metric = "roc_auc") +
+  labs(title = "Random Forest: AUC na validação cruzada por hiperparâmetro") +
+  theme_classic()
+
+melhores_parametros(resultados_orig, "orig_RF")
+```
+
+```{r}
+ajuste_rf_orig <- finalizar(resultados_orig, "orig_RF")
+floresta_orig <- extract_fit_engine(ajuste_rf_orig)
+
+# Erro de classificação out-of-bag (OOB)
+# Como o modelo estima probabilidades, o prediction.error do ranger é o Brier score;
+# o erro de classificação OOB é calculado a partir das previsões OOB
+classe_oob <- colnames(floresta_orig$predictions)[max.col(floresta_orig$predictions)]
+
+c(brier_oob = floresta_orig$prediction.error,
+  erro_classificacao_oob = mean(classe_oob != treino$Classificacao))
+```
+
+```{r, fig.width=7, fig.height=4}
+grafico_importancia(floresta_orig$variable.importance,
+                    "Importância das variáveis - Random Forest (impureza de Gini)")
+```
+
+```{r}
+metricas_teste(ajuste_rf_orig, "Random Forest", "Original") %>% kable(digits = 3)
+```
+
+### D. XGBoost
+
+```{r, fig.width=10, fig.height=4}
+autoplot(resultados_orig, id = "orig_XGB", metric = "roc_auc") +
+  labs(title = "XGBoost: AUC na validação cruzada por hiperparâmetro") +
+  theme_classic()
+
+melhores_parametros(resultados_orig, "orig_XGB")
+```
+
+```{r}
+ajuste_xgb_orig <- finalizar(resultados_orig, "orig_XGB")
+importancia_xgb_orig <- xgboost::xgb.importance(model = extract_fit_engine(ajuste_xgb_orig))
+importancia_xgb_orig
+```
+
+```{r, fig.width=7, fig.height=4}
+grafico_importancia(setNames(importancia_xgb_orig$Gain, importancia_xgb_orig$Feature),
+                    "Importância das variáveis - XGBoost (ganho)")
+```
+
+```{r}
+metricas_teste(ajuste_xgb_orig, "XGBoost", "Original") %>% kable(digits = 3)
+```
+
+### Resultados com os dados originais
+
+```{r}
+resultados_teste_orig <- bind_rows(
+  metricas_teste(ajuste_cart_orig, "CART", "Original"),
+  metricas_teste(ajuste_svm_orig, "SVM", "Original"),
+  metricas_teste(ajuste_rf_orig, "Random Forest", "Original"),
+  metricas_teste(ajuste_xgb_orig, "XGBoost", "Original")
+)
+
+resultados_teste_orig %>% kable(digits = 3)
+```
+
+**Interpretação:**
+
+-   **Validação cruzada:** Random Forest (AUC = 0,998), XGBoost (0,996) e SVM radial (0,994) tiveram desempenho praticamente igual. O SVM linear ficou logo atrás (0,992), e o CART teve o pior resultado (0,956 com o critério de informação e 0,951 com Gini).
+
+-   **CART:** os dois critérios chegaram a hiperparâmetros diferentes (Gini: profundidade máxima 7 e `min_n` = 10; informação: profundidade máxima 9 e `min_n` = 7, ambos com penalidade de poda praticamente zero). O critério de informação teve AUC um pouco maior e foi o escolhido. A árvore final tem 10 folhas e profundidade 5: mesmo podendo chegar a 9 níveis, ela para antes porque os nós ficam puros ou pequenos demais. A primeira divisão é feita na Creatinina, e as seguintes usam PaO2_FiO2, Bilirrubina e Plaquetas. Os pontos de corte aparecem em unidades padronizadas (desvios padrão), porque a árvore foi treinada com os dados padronizados. No teste, o CART errou 5 pacientes (acurácia de 0,95): três controlados classificados como graves e dois graves classificados como controlados, entre eles o P399, que tem bilirrubina de 7,2 mg/dL e creatinina de 4,0 mg/dL. Isso mostra uma limitação da árvore única: as divisões são rígidas e um paciente pode cair no ramo errado por causa de uma única variável.
+
+-   **SVM:** o kernel radial (C = 4,42 e gamma = 0,037) foi só um pouco melhor que o linear (C = 0,036) na validação cruzada. Isso indica que as classes são quase linearmente separáveis, e o gamma pequeno gera uma fronteira suave, próxima da linear. No teste, o SVM radial errou 2 pacientes, um de cada classe (acurácia de 0,98, sensibilidade de 0,98, especificidade de 0,98 e AUC de 0,999).
+
+-   **Random Forest:** o melhor modelo usou `mtry` = 1, 421 árvores e `min_n` = 23. Com `mtry` = 1, cada divisão sorteia uma única variável, o que deixa as árvores bem diferentes entre si. Isso funciona aqui porque quase todas as variáveis carregam informação sobre a gravidade. O erro de classificação out-of-bag foi de 3,3%, próximo do erro da validação cruzada (2,8%), e no teste o modelo errou só 1 paciente, um controlado classificado como grave (acurácia de 0,99, sensibilidade de 1,00 e AUC de 1,000).
+
+-   **XGBoost:** o melhor modelo usou 1000 árvores de profundidade 6, com taxa de aprendizado de 0,061 e regularização gamma praticamente nula. No teste, a AUC foi de 0,999, mas com o ponto de corte de 0,5 ele errou 3 pacientes: dois controlados classificados como graves e um grave classificado como controlado (acurácia de 0,97 e especificidade de 0,96). Ou seja, o modelo ordena bem os pacientes por risco, mas o ponto de corte padrão não foi o ideal.
+
+-   **Melhor algoritmo:** com as variáveis originais, o **Random Forest** teve o melhor desempenho, com a maior AUC na validação cruzada (0,998) e no teste (1,000), e apenas 1 erro no teste (acurácia de 0,99). O SVM radial veio logo depois (acurácia de 0,98 e AUC de 0,999).
+
+-   **Variáveis mais importantes:** CART, Random Forest e XGBoost concordaram que **Creatinina, PaO2_FiO2, Plaquetas e Bilirrubina** são as variáveis mais importantes, ou seja, os sistemas renal, respiratório, de coagulação e hepático. No XGBoost, só a Creatinina respondeu por 49% do ganho. Glasgow, PAM e Dobutamina tiveram pouca importância. A Diurese teve importância quase nula no XGBoost, provavelmente porque carrega uma informação parecida com a da Creatinina (as duas medem a função renal), e o boosting tende a usar só uma variável de cada grupo redundante.
+
+# Parte III - Redução de dimensionalidade com PCA
+
+## 4. Aplicação da Análise de Componentes Principais
+
+O PCA é aplicado **somente às variáveis preditoras do conjunto de treinamento**, já padronizadas com a média e o desvio padrão do treino (a mesma receita da Parte II). A padronização é necessária porque as variáveis têm unidades e escalas muito diferentes: sem ela, a Diurese e a PaO2/FiO2, que têm valores grandes, dominariam os componentes.
+
+```{r}
+# PCA no treino padronizado
+X_treino <- treino_padronizado %>% select(-Classificacao)
+
+res.pca <- PCA(
+  X_treino,
+  scale.unit = FALSE,   # os dados já foram padronizados com os parâmetros do treino
+  ncp = ncol(X_treino),
+  graph = FALSE
+)
+```
+
+```{r}
+# Variância explicada por componente e variância acumulada
+variancia <- as.data.frame(res.pca$eig)
+colnames(variancia) <- c("autovalor", "variancia_pct", "variancia_acumulada_pct")
+variancia$componente <- 1:nrow(variancia)
+
+kable(variancia, digits = 2)
+```
+
+```{r}
+# Número de componentes para explicar pelo menos 80% e 90% da variância
+k80 <- which(variancia$variancia_acumulada_pct >= 80)[1]
+k90 <- which(variancia$variancia_acumulada_pct >= 90)[1]
+
+c(k80 = k80, k90 = k90)
+```
+
+```{r, fig.width=11, fig.height=4}
+# Scree plot e variância acumulada
+scree <- fviz_eig(
+  res.pca,
+  addlabels = TRUE,
+  ylim = c(0, 40),
+  barfill = colors_sofa[5],
+  barcolor = colors_sofa[1],
+  linecolor = colors_sofa[3]
+) +
+  labs(title = "Scree plot", x = "Componente", y = "Variância explicada (%)") +
+  theme_classic()
+
+acumulada <- ggline(
+  variancia,
+  x = "componente",
+  y = "variancia_acumulada_pct",
+  color = colors_sofa[2],
+  label = round(variancia$variancia_acumulada_pct, 1),
+  title = "Variância acumulada",
+  xlab = "Número de componentes",
+  ylab = "Variância acumulada (%)"
+) +
+  geom_hline(yintercept = c(80, 90), linetype = "dashed", color = c(colors_sofa[1], colors_sofa[3]))
+
+ggarrange(scree, acumulada, ncol = 2, labels = c("A", "B"))
+```
+
+```{r, fig.width=7, fig.height=5}
+# Amostras do treino nos dois primeiros componentes
+fviz_pca_ind(
+  res.pca,
+  geom.ind = "point",
+  habillage = treino_padronizado$Classificacao,
+  addEllipses = TRUE,
+  ellipse.type = "confidence",
+  palette = colors_sofa[c(1, 2)],
+  title = "Pacientes do treino nos dois primeiros componentes"
+)
+```
+
+```{r, fig.width=11, fig.height=4}
+# Contribuição das variáveis para PC1 e PC2
+contrib_pc1 <- fviz_contrib(res.pca, choice = "var", axes = 1, top = 9,
+                            fill = colors_sofa[1], color = colors_sofa[1]) +
+  labs(title = "Contribuição das variáveis para PC1", x = "")
+
+contrib_pc2 <- fviz_contrib(res.pca, choice = "var", axes = 2, top = 9,
+                            fill = colors_sofa[3], color = colors_sofa[3]) +
+  labs(title = "Contribuição das variáveis para PC2", x = "")
+
+ggarrange(contrib_pc1, contrib_pc2, ncol = 2)
+```
+
+```{r, fig.width=7, fig.height=6}
+# Círculo de correlações
+fviz_pca_var(
+  res.pca,
+  col.var = "contrib",
+  gradient.cols = c(colors_sofa[4], colors_sofa[2], colors_sofa[3]),
+  repel = TRUE,
+  title = "Círculo de correlações das variáveis"
+) + theme_classic()
+```
+
+```{r}
+# Contribuição (%) de cada variável para os três primeiros componentes
+round(res.pca$var$contrib[, 1:3], 1)
+```
+
+A mesma transformação é feita dentro da receita do tidymodels com `step_pca()`, para que ela possa ser usada nos modelos. A receita é estimada no treino e, depois, apenas **aplicada** ao teste, sem recalcular o PCA nele:
+
+```{r}
+receita_pca <- receita_base %>%
+  step_pca(all_numeric_predictors(), num_comp = k80)
+
+receita_pca_preparada <- prep(receita_pca, training = treino)
+
+# A variância acumulada do step_pca é a mesma calculada acima
+tidy(receita_pca_preparada, number = 3, type = "variance") %>%
+  filter(terms == "cumulative percent variance") %>%
+  select(component, value) %>%
+  kable(digits = 2, col.names = c("Componente", "Variância acumulada (%)"))
+```
+
+```{r, fig.width=7, fig.height=5}
+# Pacientes de teste projetados nos componentes estimados com o treino
+teste_pca <- bake(receita_pca_preparada, new_data = teste)
+head(teste_pca)
+
+ggscatter(
+  teste_pca,
+  x = "PC1",
+  y = "PC2",
+  color = "Classificacao",
+  palette = colors_sofa[c(1, 2)],
+  title = "Pacientes de teste projetados em PC1 e PC2"
+)
+```
+
+**Interpretação:**
+
+-   **Variância explicada:** o PC1 explica 32,2% da variância e o PC2, 15,7%; juntos, os dois primeiros componentes explicam 48,0%. São necessários **6 componentes para explicar pelo menos 80%** da variância (com 5 componentes chega a 78,9%) e **7 componentes para explicar 90%**.
+
+-   **Redução de dimensionalidade:** passamos de 9 variáveis para 6 componentes, ou seja, **3 dimensões foram reduzidas** (cerca de 33%). É uma redução modesta: a variância está espalhada entre muitos componentes, e só os 2 primeiros têm autovalor maior que 1 (o PC3 e o PC4 ficam logo abaixo, com 0,97 e 0,95). Isso indica que as variáveis clínicas são relativamente independentes entre si e que há pouca redundância para comprimir.
+
+-   **Contribuição das variáveis:**
+
+    -   O **PC1** é formado principalmente por Creatinina (22,5%), Plaquetas (17,0%), Diurese (16,5%), PaO2_FiO2 (16,2%) e Bilirrubina (13,3%), com uma contribuição menor da Noradrenalina (8,3%). No círculo de correlações, Creatinina, Bilirrubina e Noradrenalina apontam para um lado, e PaO2_FiO2, Plaquetas e Diurese para o outro. Por isso, o PC1 funciona como um **eixo de disfunção orgânica**: quanto mais negativo, mais grave o paciente.
+    -   O **PC2** é dominado por Dobutamina (35,9%), Noradrenalina (32,3%) e PAM (23,5%), então representa o **sistema cardiovascular** e o uso de fármacos.
+    -   O **PC3** é formado principalmente por Glasgow (39,2%) e Diurese (28,4%).
+
+-   **Separação das classes:** há uma separação clara no **PC1**: os pacientes graves ficam à esquerda e os controlados à direita, com uma faixa de sobreposição perto do zero. O PC2 não separa as classes. Os pacientes de teste, projetados com os componentes estimados no treino, mostram o mesmo padrão.
+
+-   **O PCA representa bem a estrutura dos dados?** Em parte. O PC1 captura bem o gradiente de gravidade, que é o que importa para a classificação, mas os dois primeiros componentes explicam menos da metade da variância, e é preciso manter 6 dos 9 componentes para chegar a 80%. Além disso, o PCA é não supervisionado: ele procura as direções de maior variância, e não as que melhor separam as classes. Por isso, parte da informação útil para a classificação pode ficar nos componentes descartados.
+
+## 5. Classificadores utilizando PCA
+
+Os mesmos algoritmos, com as mesmas faixas de hiperparâmetros, os mesmos folds de validação cruzada e a mesma divisão entre treino e teste, são agora treinados com os `r k80` componentes principais. A única diferença é o `mtry` do Random Forest, cuja faixa vai até o número de componentes disponíveis. Como o `step_pca()` faz parte da receita, o PCA é reajustado em cada fold da validação cruzada e, no final, ajustado só com o treino e aplicado ao teste.
+
+```{r}
+param_rf_pca <- extract_parameter_set_dials(spec_rf) %>%
+  update(trees = trees(c(100, 1000)), mtry = mtry(c(1, k80)))
+
+wf_pca <- workflow_set(
+  preproc = list(pca = receita_pca),
+  models = list(
+    CART_gini  = spec_cart_gini,
+    CART_info  = spec_cart_info,
+    SVM_linear = spec_svm_linear,
+    SVM_rbf    = spec_svm_rbf,
+    RF         = spec_rf,
+    XGB        = spec_xgb
+  )
+) %>%
+  option_add(param_info = param_cart,       id = "pca_CART_gini") %>%
+  option_add(param_info = param_cart,       id = "pca_CART_info") %>%
+  option_add(param_info = param_svm_linear, id = "pca_SVM_linear") %>%
+  option_add(param_info = param_svm_rbf,    id = "pca_SVM_rbf") %>%
+  option_add(param_info = param_rf_pca,     id = "pca_RF") %>%
+  option_add(param_info = param_xgb,        id = "pca_XGB")
+
+tempo_tuning_pca <- system.time({
+  resultados_pca <- wf_pca %>%
+    workflow_map(
+      fn = "tune_grid",
+      resamples = folds,
+      grid = 15,
+      metrics = metricas,
+      seed = 2026,
+      verbose = FALSE
+    )
+})
+
+tempo_tuning_pca["elapsed"]
+```
+
+```{r}
+# Desempenho na validação cruzada
+resumo_cv(resultados_pca) %>% kable(digits = 3)
+```
+
+```{r}
+# Variantes escolhidas de CART e SVM
+id_cart_pca <- escolher_variante(resultados_pca, c("pca_CART_gini", "pca_CART_info"))
+id_svm_pca  <- escolher_variante(resultados_pca, c("pca_SVM_linear", "pca_SVM_rbf"))
+c(id_cart_pca, id_svm_pca)
+
+# Melhores hiperparâmetros de cada modelo com PCA
+melhores_parametros(resultados_pca, id_cart_pca)
+melhores_parametros(resultados_pca, id_svm_pca)
+melhores_parametros(resultados_pca, "pca_RF")
+melhores_parametros(resultados_pca, "pca_XGB")
+```
+
+```{r}
+ajuste_cart_pca <- finalizar(resultados_pca, id_cart_pca)
+ajuste_svm_pca  <- finalizar(resultados_pca, id_svm_pca)
+ajuste_rf_pca   <- finalizar(resultados_pca, "pca_RF")
+ajuste_xgb_pca  <- finalizar(resultados_pca, "pca_XGB")
+
+resultados_teste_pca <- bind_rows(
+  metricas_teste(ajuste_cart_pca, "CART", "PCA"),
+  metricas_teste(ajuste_svm_pca, "SVM", "PCA"),
+  metricas_teste(ajuste_rf_pca, "Random Forest", "PCA"),
+  metricas_teste(ajuste_xgb_pca, "XGBoost", "PCA")
+)
+
+resultados_teste_pca %>% kable(digits = 3)
+```
+
+```{r, fig.width=10, fig.height=6}
+# Árvore final com os componentes principais
+arvore_pca <- extract_fit_engine(ajuste_cart_pca)
+plot(arvore_pca, uniform = TRUE, margin = 0.08,
+     main = "Árvore de decisão final (componentes principais)")
+text(arvore_pca, use.n = TRUE, cex = 0.75)
+```
+
+```{r, fig.width=7, fig.height=4}
+grafico_importancia(extract_fit_engine(ajuste_rf_pca)$variable.importance,
+                    "Importância dos componentes - Random Forest + PCA",
+                    cor = colors_sofa[2])
+```
+
+### Custo computacional
+
+Para comparar o custo computacional, medimos o tempo de treinamento de cada modelo final (mediana de 5 repetições do ajuste no treino completo), além do tempo total da validação cruzada de cada experimento.
+
+```{r}
+tempo_ajuste <- function(ajuste) {
+  wf <- extract_workflow(ajuste)
+  tempos <- replicate(5, system.time(fit(wf, data = treino))["elapsed"])
+  median(tempos)
+}
+
+tempos <- tibble(
+  Algoritmo = c("CART", "SVM", "Random Forest", "XGBoost"),
+  Original = c(tempo_ajuste(ajuste_cart_orig), tempo_ajuste(ajuste_svm_orig),
+               tempo_ajuste(ajuste_rf_orig), tempo_ajuste(ajuste_xgb_orig)),
+  PCA = c(tempo_ajuste(ajuste_cart_pca), tempo_ajuste(ajuste_svm_pca),
+          tempo_ajuste(ajuste_rf_pca), tempo_ajuste(ajuste_xgb_pca))
+)
+
+kable(tempos, digits = 3, caption = "Tempo de treinamento do modelo final (segundos)")
+
+c(validacao_cruzada_original = tempo_tuning_orig[["elapsed"]],
+  validacao_cruzada_pca = tempo_tuning_pca[["elapsed"]])
+```
+
+**Interpretação:**
+
+-   **Validação cruzada:** com PCA, o SVM radial teve a maior AUC (0,994), seguido do SVM linear (0,990), XGBoost (0,990), Random Forest (0,988) e CART (0,973 com informação e 0,962 com Gini). Foram escolhidos o CART com critério de informação (profundidade máxima 7 e `min_n` = 10) e o SVM radial (C = 4,42 e gamma = 0,037).
+
+-   **Teste:** Random Forest e XGBoost tiveram o melhor resultado, com apenas 1 erro (acurácia de 0,99, sensibilidade de 1,00 e especificidade de 0,98), seguidos do SVM (0,98, 2 erros) e do CART (0,97, 3 erros). Todos os erros com PCA foram controlados classificados como graves, e nenhum paciente grave deixou de ser identificado. O **XGBoost** foi o melhor algoritmo com PCA, por empatar com o Random Forest nas métricas de classe e ter a maior AUC no teste (1,000).
+
+-   **A redução de dimensionalidade melhorou ou prejudicou?** Depende do algoritmo:
+
+    -   **CART melhorou bastante:** a acurácia subiu de 0,95 para 0,97, a sensibilidade de 0,96 para 1,00 e a AUC de 0,942 para 0,998. A árvore só faz divisões em uma variável por vez (cortes paralelos aos eixos). Como o PC1 já combina vários marcadores de gravidade, uma única divisão nele equivale a uma combinação de várias variáveis originais.
+    -   **XGBoost também melhorou:** a acurácia subiu de 0,97 para 0,99 e a especificidade, de 0,96 para 0,98. **Random Forest e SVM ficaram praticamente iguais:** o Random Forest manteve a mesma matriz de confusão (só a AUC caiu de 1,000 para 0,997), e o SVM manteve a acurácia de 0,98, trocando um erro em um paciente grave por um erro em um paciente controlado (sensibilidade de 0,98 para 1,00 e especificidade de 0,98 para 0,96).
+    -   **Nenhum modelo piorou de forma importante** com o PCA.
+
+-   **Algoritmos mais afetados:** o CART e o XGBoost, ambos positivamente. Random Forest e SVM quase não mudaram.
+
+-   **Benefício computacional:** não houve benefício relevante. Os tempos de treinamento ficaram na casa dos centésimos de segundo nos dois cenários, e a validação cruzada levou tempos parecidos (cerca de 25 segundos). Com o PCA, os modelos recebem menos colunas, mas a receita ganha uma etapa a mais, então o ganho é anulado. Com 389 pacientes e 9 variáveis, o custo já é baixo; a redução faria diferença em bancos com centenas ou milhares de variáveis, como dados de expressão gênica.
+
+-   **Interpretabilidade:** com PCA, a árvore e a importância das variáveis passam a ser expressas em componentes (PC1, PC2...), e não em variáveis clínicas, o que dificulta a interpretação pela equipe de saúde.
+
+# Parte IV - Comparação e interpretação
+
+## 6. Comparação dos modelos
+
+```{r}
+comparacao <- bind_rows(resultados_teste_orig, resultados_teste_pca) %>%
+  select(Algoritmo, Cenario,
+         Accuracy = accuracy,
+         Sensitivity = sens,
+         Specificity = spec,
+         Precision = precision,
+         F1 = f_meas,
+         AUC = roc_auc) %>%
+  arrange(Algoritmo, Cenario)
+
+kable(comparacao, digits = 3,
+      caption = "Métricas dos oito modelos no conjunto de teste (classe positiva: Grave)")
+```
+
+```{r}
+# Mesma tabela no formato do enunciado: original × PCA lado a lado
+comparacao %>%
+  pivot_longer(Accuracy:AUC, names_to = "Metrica", values_to = "valor") %>%
+  pivot_wider(names_from = Cenario, values_from = valor) %>%
+  mutate(Diferenca = PCA - Original) %>%
+  kable(digits = 3, caption = "Diferença entre PCA e dados originais (PCA - Original)")
+```
+
+### Matrizes de confusão
+
+```{r, fig.width=12, fig.height=6}
+ajustes <- list(
+  "CART - Original" = ajuste_cart_orig,
+  "SVM - Original" = ajuste_svm_orig,
+  "Random Forest - Original" = ajuste_rf_orig,
+  "XGBoost - Original" = ajuste_xgb_orig,
+  "CART - PCA" = ajuste_cart_pca,
+  "SVM - PCA" = ajuste_svm_pca,
+  "Random Forest - PCA" = ajuste_rf_pca,
+  "XGBoost - PCA" = ajuste_xgb_pca
+)
+
+graficos_confusao <- map2(ajustes, names(ajustes), function(ajuste, nome) {
+  collect_predictions(ajuste) %>%
+    conf_mat(truth = Classificacao, estimate = .pred_class) %>%
+    autoplot(type = "heatmap") +
+    scale_fill_gradient(low = colors_sofa[6], high = colors_sofa[2]) +
+    labs(title = nome) +
+    theme(legend.position = "none")
+})
+
+ggarrange(plotlist = graficos_confusao, ncol = 4, nrow = 2)
+```
+
+### Curvas ROC
+
+```{r, fig.width=11, fig.height=5}
+curvas_roc <- map2_dfr(ajustes, names(ajustes), function(ajuste, nome) {
+  collect_predictions(ajuste) %>%
+    roc_curve(truth = Classificacao, .pred_Grave) %>%
+    mutate(Modelo = nome)
+}) %>%
+  separate(Modelo, into = c("Algoritmo", "Cenario"), sep = " - ")
+
+ggplot(curvas_roc, aes(x = 1 - specificity, y = sensitivity, color = Algoritmo)) +
+  geom_path(linewidth = 0.9) +
+  geom_abline(linetype = "dashed", color = "grey50") +
+  facet_wrap(~ Cenario) +
+  scale_color_manual(values = colors_sofa[1:4]) +
+  labs(title = "Curvas ROC no conjunto de teste",
+       x = "1 - Especificidade", y = "Sensibilidade") +
+  theme_classic()
+```
+
+### Pacientes classificados incorretamente
+
+```{r}
+# .row indica a linha do paciente no banco usado para a modelagem,
+# que tem a mesma ordem do banco original (df)
+# O df da modelagem não tem mais o ID, então ele é recuperado do arquivo original,
+# filtrado da mesma forma (a ordem das linhas é a mesma)
+dados_originais <- read.csv("data/SOFA_db.csv") %>%
+  filter(Classificacao %in% c("Controlada", "Grave"))
+
+erros <- map2_dfr(ajustes, names(ajustes), function(ajuste, nome) {
+  collect_predictions(ajuste) %>%
+    filter(.pred_class != Classificacao) %>%
+    mutate(Modelo = nome,
+           ID = dados_originais$ID[.row]) %>%
+    select(Modelo, ID, Classificacao, .pred_class, .pred_Grave)
+})
+
+kable(erros, digits = 3)
+```
+
+```{r}
+# Valores clínicos dos pacientes que algum modelo errou
+dados_originais %>%
+  filter(ID %in% erros$ID) %>%
+  select(ID, Classificacao, PaO2_FiO2, Plaquetas, Bilirrubina, PAM,
+         Noradrenalina, Glasgow, Creatinina, Diurese) %>%
+  kable(digits = 2)
+```
+
+### Comparação das métricas
+
+```{r, fig.width=12, fig.height=6}
+comparacao %>%
+  pivot_longer(Accuracy:AUC, names_to = "Metrica", values_to = "valor") %>%
+  mutate(Metrica = factor(Metrica, levels = c("Accuracy", "Sensitivity", "Specificity",
+                                              "Precision", "F1", "AUC"))) %>%
+  ggbarplot(
+    x = "Metrica",
+    y = "valor",
+    fill = "Cenario",
+    color = "Cenario",
+    palette = colors_sofa[c(2, 1)],
+    position = position_dodge(0.8),
+    facet.by = "Algoritmo",
+    title = "Métricas no teste: dados originais × PCA",
+    xlab = "",
+    ylab = "Valor"
+  ) +
+  coord_cartesian(ylim = c(0.8, 1)) +
+  rotate_x_text(30)
+```
+
+```{r}
+# Estabilidade: diferença absoluta média entre os cenários, considerando as 6 métricas
+comparacao %>%
+  pivot_longer(Accuracy:AUC, names_to = "Metrica", values_to = "valor") %>%
+  pivot_wider(names_from = Cenario, values_from = valor) %>%
+  group_by(Algoritmo) %>%
+  summarize(diferenca_media = mean(abs(PCA - Original))) %>%
+  arrange(diferenca_media) %>%
+  kable(digits = 3)
+```
+
+```{r}
+# Equilíbrio entre sensibilidade e especificidade
+comparacao %>%
+  mutate(diferenca_sens_spec = abs(Sensitivity - Specificity)) %>%
+  select(Algoritmo, Cenario, Sensitivity, Specificity, diferenca_sens_spec) %>%
+  arrange(diferenca_sens_spec, desc(Sensitivity)) %>%
+  kable(digits = 3)
+```
+
+### Questões interpretativas
+
+1.  **Melhor modelo com os dados originais:** o **Random Forest**, com acurácia de 0,99, sensibilidade de 1,00, especificidade de 0,98 e AUC de 1,000 no teste, além da maior AUC na validação cruzada (0,998). O SVM radial ficou logo atrás (acurácia de 0,98 e AUC de 0,999).
+
+2.  **Melhor modelo com PCA:** o **XGBoost**, empatado com o Random Forest nas métricas de classe (acurácia de 0,99, sensibilidade de 1,00 e especificidade de 0,98), mas com AUC no teste um pouco maior (1,000 contra 0,997). Na validação cruzada, o SVM radial teve a maior AUC (0,994).
+
+3.  **Maior estabilidade entre os cenários:** o **Random Forest**, com a menor diferença média entre os cenários (0,001). A matriz de confusão foi a mesma com e sem PCA, e só a AUC mudou levemente. O CART foi o menos estável (0,023), mas porque melhorou com o PCA.
+
+4.  **A redução de dimensionalidade melhorou algum classificador?** Sim. O **CART** melhorou na acurácia (0,95 → 0,97), na sensibilidade (0,96 → 1,00) e principalmente na AUC (0,942 → 0,998), e o **XGBoost** melhorou a acurácia (0,97 → 0,99) e a especificidade (0,96 → 0,98).
+
+5.  **Melhor equilíbrio entre sensibilidade e especificidade:** o **SVM radial com dados originais**, com sensibilidade de 0,979 e especificidade de 0,98 (diferença de 0,001). Considerando equilíbrio **e** valores altos, também se destacam o Random Forest (nos dois cenários) e o XGBoost com PCA, com sensibilidade de 1,00 e especificidade de 0,98. Clinicamente, esses modelos são preferíveis porque não deixaram de identificar nenhum paciente grave.
+
+6.  **Você recomendaria utilizar PCA antes da classificação neste conjunto de dados?** Não como regra. O melhor resultado com as variáveis originais (Random Forest, acurácia de 0,99) foi igual ao melhor resultado com PCA, ou seja, o PCA não trouxe ganho para os melhores modelos. Ele ajudou o CART e o XGBoost, mas não trouxe ganho computacional e fez perder a interpretação clínica das variáveis. O PCA faria mais sentido aqui se o objetivo fosse usar uma única árvore de decisão, mas aí a árvore perderia justamente sua principal vantagem, que é ser fácil de interpretar.
+
+**Observação sobre o tamanho do teste:** o conjunto de teste tem 98 pacientes, então cada paciente vale cerca de 1 ponto percentual de acurácia. As diferenças entre os modelos (exceto o CART original) correspondem a 1 ou 2 pacientes, o que é pouco para afirmar que um modelo é realmente superior. A tabela de erros mostra que os pacientes classificados incorretamente são casos de fronteira: controlados com algumas alterações importantes (por exemplo, P152, com PaO2/FiO2 de 197 e Glasgow de 6, errado pelo Random Forest original e por todos os modelos com PCA) e um paciente grave com PaO2/FiO2 e plaquetas normais, mas creatinina e bilirrubina altas (P399), errado pelo CART, SVM e XGBoost com dados originais.
+
+# Desafio adicional - Número de componentes
+
+Para verificar se a quantidade de componentes influencia o desempenho, os quatro algoritmos foram ajustados novamente com o número de componentes necessário para explicar 70%, 80%, 90% e 95% da variância. Para CART e SVM foram usadas as variantes escolhidas na Parte III (`r id_cart_pca` e `r id_svm_pca`). A escolha da melhor proporção é feita pela AUC da validação cruzada, para não usar o conjunto de teste na decisão; a AUC no teste é mostrada apenas como conferência.
+
+```{r}
+proporcoes <- c(0.70, 0.80, 0.90, 0.95)
+
+specs_desafio <- list(
+  CART = if (id_cart_pca == "pca_CART_gini") spec_cart_gini else spec_cart_info,
+  SVM  = if (id_svm_pca == "pca_SVM_rbf") spec_svm_rbf else spec_svm_linear,
+  RF   = spec_rf,
+  XGB  = spec_xgb
+)
+
+params_svm_desafio <- if (id_svm_pca == "pca_SVM_rbf") param_svm_rbf else param_svm_linear
+
+desafio <- map_dfr(proporcoes, function(p) {
+  n_comp <- which(variancia$variancia_acumulada_pct >= p * 100)[1]
+
+  receita_p <- receita_base %>%
+    step_pca(all_numeric_predictors(), num_comp = n_comp)
+
+  wf_p <- workflow_set(preproc = list(pca = receita_p), models = specs_desafio) %>%
+    option_add(param_info = param_cart, id = "pca_CART") %>%
+    option_add(param_info = params_svm_desafio, id = "pca_SVM") %>%
+    option_add(param_info = extract_parameter_set_dials(spec_rf) %>%
+                 update(trees = trees(c(100, 1000)), mtry = mtry(c(1, n_comp))),
+               id = "pca_RF") %>%
+    option_add(param_info = param_xgb, id = "pca_XGB")
+
+  res_p <- workflow_map(wf_p, "tune_grid", resamples = folds, grid = 15,
+                        metrics = metricas, seed = 2026, verbose = FALSE)
+
+  map_dfr(c("pca_CART", "pca_SVM", "pca_RF", "pca_XGB"), function(id) {
+    ajuste <- finalizar(res_p, id)
+    tibble(
+      Proporcao = paste0(p * 100, "%"),
+      Componentes = n_comp,
+      Algoritmo = sub("pca_", "", id),
+      AUC_validacao = resumo_cv(res_p) %>% filter(wflow_id == id) %>% pull(roc_auc),
+      AUC_teste = collect_metrics(ajuste) %>% filter(.metric == "roc_auc") %>% pull(.estimate),
+      Accuracy_teste = collect_metrics(ajuste) %>% filter(.metric == "accuracy") %>% pull(.estimate)
+    )
+  })
+})
+
+kable(desafio, digits = 3)
+```
+
+```{r, fig.width=8, fig.height=4.5}
+desafio %>%
+  mutate(Proporcao = factor(Proporcao, levels = paste0(proporcoes * 100, "%"))) %>%
+  ggline(
+    x = "Proporcao",
+    y = "AUC_validacao",
+    color = "Algoritmo",
+    palette = colors_sofa[1:4],
+    title = "AUC na validação cruzada por proporção de variância explicada",
+    xlab = "Variância explicada pelos componentes",
+    ylab = "AUC (validação cruzada)"
+  )
+```
+
+**Interpretação:** a quantidade de componentes quase não influenciou o desempenho. Com 5 componentes (70% da variância) os modelos já tiveram AUC na validação cruzada praticamente igual à obtida com 8 componentes (95%), e as variações entre as proporções ficaram abaixo de 0,01 para todos os algoritmos. O CART teve o melhor resultado com 70% e 80% (0,973). Na acurácia de teste, os modelos ficaram entre 0,96 e 0,99 em todas as proporções, e o Random Forest e o XGBoost ficaram em 0,99 em todas elas.
+
+Por isso, a proporção de **70% (5 componentes)** oferece o melhor equilíbrio entre redução de dimensionalidade e capacidade preditiva: reduz 4 das 9 dimensões sem perda de desempenho. Isso confirma que a informação mais útil para separar as classes está concentrada nos primeiros componentes, especialmente no PC1.
+
+**A redução de dimensionalidade deve ser considerada uma etapa obrigatória antes da aplicação de algoritmos de aprendizado de máquina?** Não. Nesta avaliação, o PCA não melhorou os melhores modelos, não reduziu o tempo de processamento e tirou a interpretação clínica das variáveis. Ele é útil quando há muitas variáveis em relação ao número de amostras, muita correlação entre as variáveis, custo computacional alto ou necessidade de visualização, como em dados de expressão gênica. Mesmo nesses casos, a decisão de usar ou não o PCA deve ser tomada comparando os modelos por validação cruzada, como foi feito aqui.
+
+# Parte V - Discussão científica
+
+## 7. Discussão dos resultados
+
+**Diferenças entre os algoritmos de classificação.** Os modelos baseados em conjuntos de árvores (Random Forest e XGBoost) e o SVM tiveram desempenho muito superior ao CART com as variáveis originais. O CART usa uma única árvore, com divisões rígidas em uma variável por vez, e é sensível a pequenas mudanças nos dados. O Random Forest reduz essa instabilidade combinando centenas de árvores treinadas em amostras e variáveis diferentes, e o XGBoost constrói árvores em sequência, cada uma corrigindo os erros das anteriores. O SVM, por sua vez, busca a fronteira com a maior margem entre as classes; como as classes são quase linearmente separáveis, até o kernel linear teve bom desempenho.
+
+**Impacto da dimensionalidade sobre o desempenho preditivo.** Com apenas 9 variáveis e 389 pacientes no treino, o banco já tem dimensionalidade baixa, então os modelos não sofrem com o excesso de variáveis. Reduzir de 9 para 6 componentes não melhorou o melhor modelo (o Random Forest teve o mesmo resultado nos dois cenários). Os algoritmos que se beneficiaram foram o CART e, em menor grau, o XGBoost. No caso do CART, o ganho não veio da redução em si, mas da **rotação** dos eixos: o PC1 resume vários marcadores de gravidade em uma única direção, o que facilita as divisões da árvore.
+
+**Vantagens e limitações do PCA.** O PCA tem como vantagens reduzir a redundância entre variáveis correlacionadas, permitir a visualização dos dados em poucas dimensões (como no gráfico de PC1 × PC2, que mostrou o gradiente de gravidade) e reduzir o custo computacional em bancos grandes. Por outro lado, ele é linear, não supervisionado (maximiza a variância, e não a separação entre as classes), depende de padronização e transforma as variáveis clínicas em combinações difíceis de interpretar. Neste banco, a variância estava distribuída entre muitos componentes, então a compressão foi pequena.
+
+**Possíveis problemas de overfitting.** Não houve sinais claros de overfitting: as métricas da validação cruzada ficaram próximas às do teste (por exemplo, AUC de 0,998 na validação cruzada e 1,000 no teste para o Random Forest, e 0,956 e 0,942 para o CART). Alguns hiperparâmetros escolhidos favorecem modelos mais simples, como o `mtry` = 1 e o `min_n` alto do Random Forest e o gamma pequeno do SVM. Ainda assim, o teste tem apenas 98 pacientes, então as estimativas têm pouca precisão; repetir a validação cruzada várias vezes ou usar um banco de validação externo daria resultados mais confiáveis.
+
+**Importância da seleção e transformação das variáveis.** As decisões de pré-processamento influenciaram diretamente os resultados. A remoção de Adrenalina e Dopamina, que eram constantes, eliminou variáveis sem informação. A padronização foi essencial para o SVM e para o PCA, que dependem das distâncias entre os pacientes. A definição do desfecho também foi decisiva: remover os 13 pacientes "Muito grave" evitou uma classe pequena demais para ter métricas estáveis e deixou um problema binário quase balanceado (250 controlados e 237 graves). Por outro lado, os modelos não aprenderam a reconhecer os casos mais extremos, que precisariam ser avaliados à parte. Além disso, todas as etapas que estimam parâmetros foram ajustadas apenas no treino, evitando vazamento de informação.
+
+**Aplicabilidade a dados biológicos e clínicos.** Os modelos reproduziram o raciocínio clínico do SOFA: as variáveis mais importantes foram as dos sistemas renal, respiratório, de coagulação e hepático. O desempenho muito alto (AUC próxima de 1) sugere que a classificação deste banco foi definida a partir das próprias variáveis clínicas; em dados reais, com mais ruído e variabilidade entre hospitais, é esperado um desempenho menor. Os erros aconteceram em pacientes de fronteira, que também seriam difíceis de classificar na prática. Em uma aplicação clínica, a **sensibilidade** deveria ter prioridade, porque deixar de identificar um paciente grave é mais perigoso do que um falso alarme. Também seria importante validar o modelo em outros hospitais, corrigir problemas de qualidade dos dados (como os valores de Glasgow abaixo de 3) e preferir modelos interpretáveis, ou explicar as previsões, para que a equipe de saúde confie nos resultados.
+
+## Conclusão
+
+A **classificação com os dados originais** é a estratégia recomendada. O Random Forest com as variáveis originais teve o melhor desempenho de todo o estudo (acurácia de 0,99, sensibilidade de 1,00, especificidade de 0,98 e AUC de 1,000), e com PCA o melhor resultado foi apenas igual a esse (Random Forest e XGBoost, acurácia de 0,99). O PCA beneficiou o CART, que é o modelo mais simples, e o XGBoost, mas não melhorou o melhor modelo, não trouxe ganho computacional em um banco com apenas 9 variáveis e fez perder a interpretação clínica das variáveis. Portanto, para este conjunto de dados, a recomendação é usar as variáveis clínicas originais padronizadas, com o Random Forest como classificador.
+
+# Referências
+
+-   Breiman L. Random forests. *Machine Learning*. 2001;45(1):5-32.
+-   Breiman L, Friedman JH, Olshen RA, Stone CJ. *Classification and Regression Trees*. Wadsworth; 1984.
+-   Chen T, Guestrin C. XGBoost: a scalable tree boosting system. *Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining*. 2016:785-794.
+-   Cortes C, Vapnik V. Support-vector networks. *Machine Learning*. 1995;20(3):273-297.
+-   Jolliffe IT, Cadima J. Principal component analysis: a review and recent developments. *Philosophical Transactions of the Royal Society A*. 2016;374(2065):20150202.
+-   Vincent JL, Moreno R, Takala J, et al. The SOFA (Sepsis-related Organ Failure Assessment) score to describe organ dysfunction/failure. *Intensive Care Medicine*. 1996;22(7):707-710.
+
+# Informações da sessão
+
+```{r}
+sessionInfo()
+```
