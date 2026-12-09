@@ -1,0 +1,13 @@
+# Sistema e R
+.DS_Store
+.Rhistory
+.RData
+.Rproj.user/
+Rplots.pdf
+
+# Relatórios renderizados (exceto os das aulas)
+*.html
+!aula/*.html
+
+# Cópia pessoal de estudo (fica só no computador)
+*_enviado.Rmd
