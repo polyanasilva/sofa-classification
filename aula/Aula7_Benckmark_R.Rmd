@@ -1,0 +1,905 @@
+---
+title: "Aula7_Benchmark_R"
+author: "lou"
+date: "2026-11-26"
+output: html_document
+---
+
+```{r}
+install.packages("rpart.plot")
+```
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+library(rpart.plot)
+library(knitr)
+library(kableExtra)
+library(rsample)
+library(parsnip)
+library(ggpubr)
+library(rpart)
+```
+
+## PARTE I – ANÁLISE EXPLORATÓRIA E PRÉ-PROCESSAMENTO
+
+### Questão 1. Conhecendo o banco de dados
+
+```{r}
+df <- read.csv("../data/SOFA_db.csv")
+df
+```
+
+```{r}
+# Carregamento e Processamento dos dados
+df <- df[df$Classificacao %in% c("Controlada", "Grave"), ]
+
+df <- df %>%
+  mutate(
+    Classificacao = factor(
+      Classificacao,
+      levels = c("Controlada", "Grave")
+    )
+  ) %>%
+  select(-any_of("ID"))
+
+# Visualizaçao da estrutura dos dados
+glimpse(df)
+
+# Distribuição da variável de resposta (Classificacao)
+table(df$Classificacao)
+```
+
+```{r}
+# Análise de valores ausentes
+missing <- data.frame(
+  Ausentes = colSums(is.na(df))
+)
+missing
+```
+
+```{r}
+# Estatística descritiva das variáveis numéricas
+dados_longos <- df %>%
+  pivot_longer(
+    cols = -c(Classificacao),
+    names_to = "variavel",
+    values_to = "valor"
+  )
+
+descritiva_total <- dados_longos %>%
+  group_by(variavel) %>%
+  summarize(
+    media   = mean(valor),
+    dp      = sd(valor),
+    mediana = median(valor),
+    iqr     = IQR(valor),
+    minimo  = min(valor),
+    maximo  = max(valor)
+  )
+
+descritiva_total
+```
+
+```{r}
+# Visualização da distribuição das principais variáveis
+
+num_vars <- df %>% 
+  select(-Classificacao)
+
+p1 = ggdensity(num_vars, 
+          x ='Creatinina',
+          add = "mean", 
+          rug = TRUE,
+          color = "#00AFBB", 
+          fill = "#00AFBB",
+          title = "Curva de Densidade de Creatinina",
+          xlab = "Creatinina", 
+          ylab = "Densidade")
+
+p2 = ggdensity(num_vars, 
+          x ='Bilirrubina',
+          add = "mean", 
+          rug = TRUE,
+          color = "#00AFBB", 
+          fill = "#00AFBB",
+          title = "Curva de Densidade de Bilirrubina",
+          xlab = "Bilirrubina", 
+          ylab = "Densidade")
+
+p3 = ggdensity(num_vars, 
+          x ='Diurese',
+          add = "mean", 
+          rug = TRUE,
+          color = "#00AFBB", 
+          fill = "#00AFBB",
+          title = "Curva de Densidade de Diurese",
+          xlab = "Diurese", 
+          ylab = "Densidade")
+
+p4 = ggdensity(num_vars, 
+          x ='Dobutamina',
+          add = "mean", 
+          rug = TRUE,
+          color = "#00AFBB", 
+          fill = "#00AFBB",
+          title = "Curva de Densidade de Dobutamina",
+          xlab = "Dobutamina", 
+          ylab = "Densidade")
+
+p5 = ggdensity(num_vars, 
+          x ='Glasgow',
+          add = "mean", 
+          rug = TRUE,
+          color = "#00AFBB", 
+          fill = "#00AFBB",
+          title = "Curva de Densidade de Glasgow",
+          xlab = "Glasgow", 
+          ylab = "Densidade")
+
+p6 = ggdensity(num_vars, 
+          x ='Noradrenalina',
+          add = "mean", 
+          rug = TRUE,
+          color = "#00AFBB", 
+          fill = "#00AFBB",
+          title = "Curva de Densidade de Noradrenalina",
+          xlab = "Noradrenalina", 
+          ylab = "Densidade")
+
+p7 = ggdensity(num_vars, 
+          x ='PAM',
+          add = "mean", 
+          rug = TRUE,
+          color = "#00AFBB", 
+          fill = "#00AFBB",
+          title = "Curva de Densidade de PAM",
+          xlab = "PAM", 
+          ylab = "Densidade")
+
+p8 = ggdensity(num_vars, 
+          x ='PaO2_FiO2',
+          add = "mean", 
+          rug = TRUE,
+          color = "#00AFBB", 
+          fill = "#00AFBB",
+          title = "Curva de Densidade de PaO2_FiO2",
+          xlab = "PaO2_FiO2", 
+          ylab = "Densidade")
+
+p9 = ggdensity(num_vars, 
+          x ='Plaquetas',
+          add = "mean", 
+          rug = TRUE,
+          color = "#00AFBB", 
+          fill = "#00AFBB",
+          title = "Curva de Densidade de Plaquetas",
+          xlab = "Plaquetas", 
+          ylab = "Densidade")
+
+# Combinando em um painel
+painel_final <- ggarrange(p1, p2, p3, p4, p5, p6, p7, p8, p9, 
+                          labels = c("A", "B", "C", "D", "E", "F", "G", "H", "I"),
+                          ncol = 3, nrow = 3,
+                          common.legend = TRUE, 
+                          legend = "bottom")
+
+painel_final
+```
+
+```{r}
+# Combinando em um painel
+painel_final <- ggarrange(p1, p2, p3, p4, p5, p6, p7, p8, p9, 
+                          labels = c("A", "B", "C", "D", "E", "F", "G", "H", "I"),
+                          ncol = 3, nrow = 3,
+                          common.legend = TRUE, 
+                          legend = "bottom")
+
+painel_final
+```
+
+## Interpretação:
+
+### Questão 2. Pré-processamento
+
+```{r}
+# Divisao Treino/Teste e Pré-processamento
+
+#Divisao Treino e Teste
+split_dados <- initial_split(df, prop = 0.80, strata = Classificacao)
+
+treino <- training(split_dados)
+teste <- testing(split_dados)
+
+# Validaçao Cruzada (5-fold estratificado)
+folds <-vfold_cv(treino, v = 5, strata = Classificacao)
+
+# Receita de pré-processamento
+receita_base <- recipe(Classificacao ~ ., data = treino) %>%
+  step_zv(all_predictors()) %>%
+  step_normalize(all_numeric_predictors())
+```
+
+## PARTE II – CLASSIFICAÇÃO COM OS DADOS ORIGINAIS
+
+### Questão 3. Construção dos classificadores
+
+```{r}
+receita_cart <- recipe(Classificacao ~., data = treino) %>%
+  step_zv(all_predictors())
+
+# 1. CART (árvore de decisao)
+spec_cart <- decision_tree(
+  cost_complexity = tune(),
+  tree_depth = tune(),
+  min_n = tune()
+) %>%
+  set_engine("rpart") %>%
+  set_mode("classification")
+
+# Criação do workflow()
+workflow_cart <- workflow() %>%
+  add_recipe(receita_cart) %>%
+  add_model(spec_cart)
+
+# Investigar parametros com validaçao cruzada
+grid_cart <- grid_regular(
+  cost_complexity(),
+  tree_depth(),
+  min_n(),
+  levels = 4
+)
+
+resultados_cart <- tune_grid(
+  workflow_cart,
+  resamples = folds,
+  grid = grid_cart,
+  metrics = metric_set(accuracy),
+  control = control_grid(save_pred = TRUE)
+)
+
+collect_metrics(resultados_cart)
+
+melhor_cart <- select_best(
+  resultados_cart,
+  metric = 'accuracy'
+)
+
+workflow_final_cart <- finalize_workflow(
+  workflow_cart,
+  melhor_cart
+)
+
+fit_cart <- fit(
+  workflow_final_cart,
+  data = treino
+)
+
+modelo_rpart <- extract_fit_engine(fit_cart)
+rpart.plot(modelo_rpart, type = 2, extra = 1, fallen.leaves = TRUE, box.palette = "RdYlGn", main = "Árvore de Decisão (CART)")
+
+```
+
+```{r}
+# Investigar a profundidade e o número de folhas
+# Profundidade
+profundidade <- max(
+  floor(log(as.numeric(row.names(modelo_rpart$frame)), 2))
+)
+
+# número de folhas
+numero_folhas <- sum(modelo_rpart$frame$var == '<leaf>')
+
+# Resumo dos Resultados
+Resumo_profundidade_numero_folhas <- data.frame(
+  Profundidade = profundidade,
+  Numero_de_folhas = numero_folhas
+)
+Resumo_profundidade_numero_folhas
+```
+
+```{r}
+# Verificar a importancia das variaveis
+importancia <- modelo_rpart$variable.importance
+importancia <- sort(importancia, decreasing = TRUE)
+
+importancia
+```
+
+```{r}
+# Visualizaçao do gráfico
+barplot(
+  importancia,
+  horiz = TRUE,
+  las = 1,
+  main = 'Importancia das Variáveis - CART',
+  xlab = 'Importância',
+  col = 'steelblue'
+)
+```
+
+```{r}
+# Avaliação do desempenho preditivo
+previsoes_cart <- predict(
+  fit_cart,
+  new_data = teste
+)
+
+
+# Probabilidades
+probabilidade_cart <- predict(
+  fit_cart,
+  new_data = teste,
+  type = 'prob'
+)
+
+
+# Organização dos resultados
+resultados_teste_cart <- bind_cols(
+  teste %>% select(Classificacao),
+  previsoes_cart,
+  probabilidade_cart
+)
+resultados_teste_cart
+```
+
+```{r}
+# Calculo das métricas
+metricas_cart <- metric_set(
+  accuracy,
+  sens,
+  spec,
+  precision,
+  f_meas,
+  roc_auc
+)
+
+avaliacao_cart <- metricas_cart(
+  resultados_teste_cart,
+  truth = Classificacao,
+  estimate = .pred_class,
+  .pred_Controlada
+)
+avaliacao_cart
+```
+
+```{r}
+# Matriz de confusão
+conf_mat(
+  resultados_teste_cart,
+  truth = Classificacao,
+  estimate = .pred_class
+)
+```
+
+------------------------------------------------------------------------
+
+## B- Suport Vector Machine (SVM)
+
+```{r}
+# Pré-processamento para SVM
+receita_svm <- recipe(Classificacao ~., data = treino) %>%
+  step_zv(all_predictors())%>%
+  step_normalize(all_numeric_predictors())
+  
+```
+
+```{r}
+# SVM Kernel linear (linear)
+spec_svm_linear <- svm_linear(
+  cost = tune()
+)%>%
+  set_engine('kernlab') %>%
+  set_mode('classification')
+```
+
+```{r}
+# 3. SVM kerne radial (Kernel RBF)
+spec_svm_radial <- svm_rbf(
+  cost = tune(),
+  rbf_sigma = tune()
+) %>%
+  set_engine("kernlab") %>%
+  set_mode("classification")
+```
+
+```{r}
+# Workflow SVM
+Workflow_svm_linear <- workflow() %>%
+  add_recipe(receita_svm) %>%
+  add_model(spec_svm_linear)
+
+workflow_svm_radial <- workflow() %>%
+  add_recipe(receita_svm) %>%
+  add_model(spec_svm_radial)
+```
+
+```{r}
+# Definiçao dos parâmetros
+grid_svm_linear <- grid_regular(
+  cost(),
+  levels = 5
+)
+```
+
+```{r}
+grid_svm_radial <- grid_regular(
+  cost(),
+  rbf_sigma(),
+  levels = 4
+)
+```
+
+```{r}
+resultados_svm_linear <- tune_grid(
+  Workflow_svm_linear,
+  resamples = folds,
+  grid = grid_svm_linear,
+  metrics = metric_set(accuracy),
+  control = control_grid(save_pred = TRUE)
+)
+
+resultados_svm_radial <- tune_grid(
+  workflow_svm_radial,
+  resamples = folds,
+  grid = grid_svm_radial,
+  metrics = metric_set(accuracy),
+  control = control_grid(save_pred = TRUE)
+)
+```
+
+```{r}
+# Visualização dos Resultados
+collect_metrics(resultados_svm_linear)
+
+collect_metrics(resultados_svm_radial)
+```
+
+```{r}
+# Visualização dos melhores parâmetros para cada Kernel
+melhor_svm_linear <- select_best(
+  resultados_svm_linear,
+  metric = 'accuracy'
+)
+
+melhor_svm_radial <- select_best(
+  resultados_svm_radial,
+  metric = 'accuracy'
+)
+melhor_svm_linear
+melhor_svm_radial
+```
+
+```{r}
+# Comparação dos Kernels
+comparacao_svm <- bind_rows(
+  collect_metrics(resultados_svm_linear) %>%
+    filter(.metric == 'accuracy') %>%
+    mutate(Kernel = 'Linear'),
+  
+  collect_metrics(resultados_svm_radial) %>%
+    filter(.metric == 'accuracy') %>%
+    mutate(Kernel = 'Radial')
+)
+comparacao_svm
+```
+
+```{r}
+# Ajuste dos modelos finais
+workflow_final_svm_linear <- finalize_workflow(
+  Workflow_svm_linear,
+  melhor_svm_linear
+)
+
+workflow_final_svm_radial <- finalize_workflow(
+  workflow_svm_radial,
+  melhor_svm_radial
+)
+
+fit_svm_linear <- fit(
+  workflow_final_svm_linear,
+  data = treino
+)
+
+fit_svm_radial <- fit(
+  workflow_final_svm_radial,
+  data = treino
+)
+```
+
+```{r}
+# Prediçao svm linear
+previsoes_svm_linear <- predict(
+  fit_svm_linear,
+  new_data = teste
+)
+
+# Probabilidade SVM linear
+probabilidade_svm_linear <- predict(
+  fit_svm_linear,
+  new_data = teste,
+  type = 'prob'
+) 
+
+resultados_teste_svm_linear <- bind_cols(
+  teste %>% select(Classificacao),
+  previsoes_svm_linear,
+  probabilidade_svm_linear
+)
+```
+
+```{r}
+# Prediçao svm radial
+previsoes_svm_radial <- predict(
+  fit_svm_radial,
+  new_data = teste
+)
+
+# Probabilidade SVM radial
+probabilidade_svm_radial <- predict(
+  fit_svm_radial,
+  new_data = teste,
+  type = 'prob'
+) 
+
+resultados_teste_svm_radial <- bind_cols(
+  teste %>% select(Classificacao),
+  previsoes_svm_radial,
+  probabilidade_svm_radial
+)
+```
+
+```{r}
+metricas_svm <- metric_set(
+  accuracy,
+  sens,
+  spec,
+  precision,
+  f_meas,
+  roc_auc
+)
+# Avaliaçao de desempenho dos modelos
+avaliacao_svm_linear <- metricas_svm(
+  resultados_teste_svm_linear,
+  truth = Classificacao,
+  estimate = .pred_class,
+  .pred_Controlada
+)
+
+avaliacao_svm_linear
+```
+
+```{r}
+avaliacao_svm_radial <- metricas_svm(
+  resultados_teste_svm_radial,
+  truth = Classificacao,
+  estimate = .pred_class,
+  .pred_Controlada
+)
+
+avaliacao_svm_radial
+```
+
+```{r}
+# Gerando as matrizes de confusao
+conf_mat(
+  resultados_teste_svm_linear,
+  truth = Classificacao,
+  estimate = .pred_class
+)
+```
+
+```{r}
+conf_mat(
+  resultados_teste_svm_radial,
+  truth = Classificacao,
+  estimate = .pred_class
+)
+```
+
+------------------------------------------------------------------------
+
+```{r}
+# Pré-processamento para Random Forest
+receita_rf <- recipe(Classificacao ~., data = treino) %>%
+  step_zv(all_predictors())
+
+```
+
+```{r}
+# Random Forest
+spec_rf <- rand_forest(
+  trees = tune(),
+  mtry = tune(), #tune()
+  min_n = 5
+) %>%
+  set_engine("ranger", importance = "impurity") %>%
+  set_mode("classification")
+```
+
+```{r}
+Workflow_rf <- workflow() %>%
+  add_recipe(receita_rf) %>%
+  add_model(spec_rf)
+```
+
+```{r}
+# Investigando o número de árvores e o número de variáveis consideradas em cada divisão
+grid_rf <- grid_regular(
+  trees(range = c(100L, 500L)),
+  mtry(range = c(1L, 8L)),
+  levels = 4
+)
+```
+
+```{r}
+# Validação cruzada
+resultados_rf <- tune_grid(
+  Workflow_rf,
+  resamples = folds,
+  grid = grid_rf,
+  metrics = metric_set(accuracy),
+  control = control_grid(save_pred = TRUE)
+)
+# Visualização dos resultados
+collect_metrics(resultados_rf)
+```
+
+```{r}
+# Melhor combinação de parâmetros
+melhor_rf <- select_best(
+  resultados_rf,
+  metric = 'accuracy'
+)
+melhor_rf
+```
+
+```{r}
+# Ajuste do modelo final
+workflow_final_rf <- finalize_workflow(
+  Workflow_rf,
+  melhor_rf
+)
+
+fit_rf <- fit(
+  workflow_final_rf,
+  data = treino
+)
+```
+
+```{r}
+# Apresentando a importância das variáveis e o erro de classificação
+modelo_rf <- extract_fit_engine(fit_rf)
+```
+
+```{r}
+importancia_rf <- ranger::importance(modelo_rf)
+
+importancia_rf <- sort(
+  importancia_rf,
+  decreasing = TRUE
+)
+importancia_rf
+```
+
+```{r}
+barplot(
+  importancia_rf,
+  horiz = TRUE,
+  las = 1,
+  main = 'Importãncia das Variáveis - Random Forest',
+  xlab = 'Importância',
+  col = 'steelblue'
+  )
+```
+
+```{r}
+# Previsões com os dados teste
+previsoes_rf <- predict(
+  fit_rf,
+  new_data = teste
+)
+
+# Probabilidade RF
+probabilidade_rf <- predict(
+  fit_rf,
+  new_data = teste,
+  type = 'prob'
+) 
+
+resultados_teste_rf<- bind_cols(
+  teste %>% select(Classificacao),
+  previsoes_rf,
+  probabilidade_rf
+)
+```
+
+```{r}
+metricas_rf <- metric_set(
+  accuracy,
+  sens,
+  spec,
+  precision,
+  f_meas,
+  roc_auc
+)
+# Avaliaçao de desempenho dos modelos
+avaliacao_rf <- metricas_rf(
+  resultados_teste_rf,
+  truth = Classificacao,
+  estimate = .pred_class,
+  .pred_Controlada
+)
+
+avaliacao_rf
+```
+
+```{r}
+# Gerando a matriz de confusão
+matriz_confusao_rf <- conf_mat(
+  resultados_teste_rf,
+  truth = Classificacao,
+  estimate = .pred_class
+)
+matriz_confusao_rf
+```
+
+```{r}
+# Cálculo do erro de classificação
+erro_classificacao_rf <- 1 - avaliacao_rf$.estimate[
+  avaliacao_rf$.metric == 'accuracy'
+]
+erro_classificacao_rf
+```
+
+------------------------------------------------------------------------
+
+```{r}
+# Pré-processamento para XGBoost
+receita_xgb <- recipe(Classificacao ~., data = treino) %>%
+  step_zv(all_predictors())
+```
+
+```{r}
+# 4. XGBoost
+spec_xgb <- boost_tree(
+  trees = tune(),
+  tree_depth = tune(),
+  learn_rate = tune(),
+  loss_reduction = tune(),
+) %>%
+  set_engine("xgboost") %>%
+  set_mode("classification")
+```
+
+```{r}
+Workflow_xgb <- workflow() %>%
+  add_recipe(receita_xgb) %>%
+  add_model(spec_xgb)
+```
+
+```{r}
+grid_xgb <- grid_regular(
+  trees(range = c(100L, 500L)),
+  learn_rate(),
+  tree_depth(range = c(1L, 6L)),
+  loss_reduction(),
+  levels = 2
+)
+grid_xgb
+```
+
+```{r}
+# Validação Cruzada
+resultados_xgb <- tune_grid(
+  Workflow_xgb,
+  resamples = folds,
+  grid = grid_xgb,
+  metrics = metric_set(accuracy),
+  control = control_grid(save_pred = TRUE)
+)
+# Visualização dos resultados
+collect_metrics(resultados_xgb)
+```
+
+```{r}
+# Melhor combinação de parâmetros
+melhor_xgb <- select_best(
+  resultados_xgb,
+  metric = 'accuracy'
+)
+melhor_xgb
+```
+
+```{r}
+# Ajuste do modelo final
+workflow_final_xgb <- finalize_workflow(
+  Workflow_xgb,
+  melhor_xgb
+)
+
+fit_xgb <- fit(
+  workflow_final_xgb,
+  data = treino
+)
+```
+
+```{r}
+# Apresentando a importância das variáveis
+modelo_xgb <- extract_fit_engine(fit_xgb)
+```
+
+```{r}
+importancia_xgb <- xgboost::xgb.importance(
+  model = modelo_xgb
+)
+
+importancia_xgb
+```
+
+```{r}
+# Gerar gráfico
+xgboost::xgb.plot.importance(
+  importance_matrix = importancia_xgb,
+  main = 'Importância das Variáveis - XGBoost'
+)
+```
+
+```{r}
+previsoes_xgb <- predict(
+  fit_xgb,
+  new_data = teste
+)
+
+# Probabilidade RF
+probabilidade_xgb <- predict(
+  fit_xgb,
+  new_data = teste,
+  type = 'prob'
+) 
+
+resultados_teste_xgb <- bind_cols(
+  teste %>% select(Classificacao),
+  previsoes_xgb,
+  probabilidade_xgb
+)
+```
+
+```{r}
+metricas_xgb <- metric_set(
+  accuracy,
+  sens,
+  spec,
+  precision,
+  f_meas,
+  roc_auc
+)
+
+# Avaliaçao de desempenho dos modelos
+avaliacao_xgb <- metricas_xgb(
+  resultados_teste_xgb,
+  truth = Classificacao,
+  estimate = .pred_class,
+  .pred_Controlada
+)
+
+avaliacao_xgb
+```
+
+```{r}
+# Gerando a matriz de confusão
+matriz_confusao_xgb <- conf_mat(
+  resultados_teste_xgb,
+  truth = Classificacao,
+  estimate = .pred_class
+)
+matriz_confusao_xgb
+```
+
+```{r}
+# Calculando o erro de Classificação
+erro_classificacao_xgb <- 1 - avaliacao_xgb$.estimate[
+  avaliacao_xgb$.metric == 'accuracy'
+]
+erro_classificacao_xgb
+```
